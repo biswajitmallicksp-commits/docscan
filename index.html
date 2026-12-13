@@ -9,6 +9,7 @@
 <script src="https://cdn.jsdelivr.net/npm/htm@3.1.1/dist/htm.umd.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.js"></script>
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:system-ui,Segoe UI,Arial,sans-serif;background:#f3f5f9;color:#1d2433}
 header{background:#1f6feb;color:#fff;padding:12px 18px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
@@ -99,6 +100,32 @@ async function applyFilter(src,f,rot){const im=await loadImg(src);const c=docume
   const b=bx.getImageData(0,0,sw,sh).data;for(let i=0;i<n*4;i+=4)for(let k=0;k<3;k++){let v=d[i+k]/Math.max(1,b[i+k])*255;v=(v-30)*1.25;d[i+k]=v<0?0:v>255?255:v}}
  x.putImageData(id,0,0);return c.toDataURL('image/jpeg',.9)}
 
+
+/* ---------- book mode: dewarp curved pages + split two-page spreads ---------- */
+async function toCanvas(src){const im=await loadImg(src);const c=document.createElement('canvas');c.width=im.width;c.height=im.height;c.getContext('2d').drawImage(im,0,0);return c}
+function smooth(a,r){const o=new Float32Array(a.length);for(let i=0;i<a.length;i++){const w=a.slice(Math.max(0,i-r),i+r+1).sort((x,y)=>x-y);o[i]=w[w.length>>1]}
+ const o2=new Float32Array(a.length);for(let i=0;i<a.length;i++){let s=0,n=0;for(let j=Math.max(0,i-r);j<=Math.min(a.length-1,i+r);j++){s+=o[j];n++}o2[i]=s/n}return o2}
+// straighten wavy top/bottom page edges column by column
+async function dewarp(src){const c=await toCanvas(src),W=c.width,H=c.height,d=c.getContext('2d').getImageData(0,0,W,H).data;
+ const g=(x,y)=>{const i=(y*W+x)*4;return d[i]+d[i+1]+d[i+2]};
+ let sum=0,n=0;for(let y=0;y<H;y+=4)for(let x=0;x<W;x+=4){sum+=g(x,y);n++}const th=Math.min(sum/n*0.8,600);
+ const top=new Float32Array(W),bot=new Float32Array(W);
+ for(let x=0;x<W;x++){let t=0;while(t<H*0.4&&!(g(x,t)>th&&g(x,Math.min(H-1,t+3))>th&&g(x,Math.min(H-1,t+6))>th))t++;
+  let b=H-1;while(b>H*0.6&&!(g(x,b)>th&&g(x,Math.max(0,b-3))>th&&g(x,Math.max(0,b-6))>th))b--;top[x]=t;bot[x]=b}
+ const T=smooth(top,Math.max(5,W/60|0)),B=smooth(bot,Math.max(5,W/60|0));
+ let tmin=1e9,tmax=0,bmin=1e9,bmax=0;for(let x=0;x<W;x++){tmin=Math.min(tmin,T[x]);tmax=Math.max(tmax,T[x]);bmin=Math.min(bmin,B[x]);bmax=Math.max(bmax,B[x])}
+ if(tmax-tmin<H*0.01&&bmax-bmin<H*0.01)return src;
+ const heights=[...B].map((b,i)=>b-T[i]).sort((a,b)=>a-b);const NH=Math.round(heights[heights.length>>1]);
+ const out=document.createElement('canvas');out.width=W;out.height=NH;const ox=out.getContext('2d');const od=ox.createImageData(W,NH),o=od.data;
+ for(let x=0;x<W;x++){const t=T[x],span=B[x]-T[x];for(let y=0;y<NH;y++){const sy=t+y/NH*span,y0=Math.floor(sy),f=sy-y0,y1=Math.min(H-1,y0+1);
+  const i0=(Math.max(0,y0)*W+x)*4,i1=(y1*W+x)*4,k=(y*W+x)*4;for(let ch=0;ch<3;ch++)o[k+ch]=d[i0+ch]*(1-f)+d[i1+ch]*f;o[k+3]=255}}
+ ox.putImageData(od,0,0);return out.toDataURL('image/jpeg',.92)}
+// find the book's spine (darkest vertical band near the middle) and cut there
+async function splitSpread(src){const c=await toCanvas(src),W=c.width,H=c.height,d=c.getContext('2d').getImageData(0,0,W,H).data;
+ const col=new Float32Array(W);for(let x=0;x<W;x++){let s=0;for(let y=Math.floor(H*.1);y<H*.9;y+=3){const i=(y*W+x)*4;s+=d[i]+d[i+1]+d[i+2]}col[x]=s}
+ const sc=smooth(col,Math.max(3,W/150|0));let best=W/2|0,bv=1e18;for(let x=Math.floor(W*.38);x<W*.62;x++)if(sc[x]<bv){bv=sc[x];best=x}
+ const cut=(x0,x1)=>{const k=document.createElement('canvas');k.width=x1-x0;k.height=H;k.getContext('2d').drawImage(c,x0,0,x1-x0,H,0,0,x1-x0,H);return k.toDataURL('image/jpeg',.92)};
+ return[cut(0,best),cut(best,W)]}
 /* ---------- components ---------- */
 function Camera({onShot,onClose}){const v=useRef(),[err,setErr]=useState('');
  useEffect(()=>{let st;navigator.mediaDevices?.getUserMedia({video:{facingMode:'environment',width:{ideal:3840},height:{ideal:2160}}})
@@ -136,12 +163,17 @@ function Editor({page,onSave,onClose,onCrop}){const[f,setF]=useState(page.filter
  <div class="filters">${F.map(([k,l])=>html`<button key=${k} class=${f===k?'on':'sec'} onClick=${()=>setF(k)}>${l}</button>`)}</div></div>`}
 
 function App(){const[pages,setPages]=useState([]),[cam,setCam]=useState(false),[crop,setCrop]=useState(null),[edit,setEdit]=useState(null),
- [name,setName]=useState('Scan_'+new Date().toISOString().slice(0,10)),[status,setStatus]=useState(''),[ocr,setOcr]=useState(null),[lang,setLang]=useState('eng');
+ [name,setName]=useState('Scan_'+new Date().toISOString().slice(0,10)),[status,setStatus]=useState(''),[ocr,setOcr]=useState(null),[lang,setLang]=useState('eng'),[bookMode,setBookMode]=useState(true);
  const fileIn=useRef();
+ const mkPage=async(raw,q,flat)=>({id:Date.now()+Math.random(),raw,quad:q,flat,filter:'enhance',rot:0,final:await applyFilter(flat,'enhance',0),text:null});
  const addRaw=async(raw,auto=true)=>{raw=await shrink(raw);const quad=auto?await autoDetect(raw):null;const im=await loadImg(raw);
-  const q=quad||defaultQuad(im.width,im.height);const flat=await warp(raw,q);const final=await applyFilter(flat,'enhance',0);
-  setPages(p=>[...p,{id:Date.now()+Math.random(),raw,quad:q,flat,filter:'enhance',rot:0,final}])};
- const onFiles=async e=>{const fs=[...e.target.files];e.target.value='';for(let i=0;i<fs.length;i++){setStatus(`Processing image ${i+1} of ${fs.length}…`);await addRaw(await fileToURL(fs[i]))}setStatus('')};
+  const q=quad||defaultQuad(im.width,im.height);let flat=await warp(raw,q);
+  if(!bookMode){const pg=await mkPage(raw,q,flat);setPages(p=>[...p,pg]);return}
+  flat=await dewarp(flat);const halves=await splitSpread(flat);const out=[];
+  for(const h of halves){const hi=await loadImg(h);out.push(await mkPage(h,[[0,0],[hi.width,0],[hi.width,hi.height],[0,hi.height]],h))}
+  setPages(p=>[...p,...out])};
+ const onFiles=async e=>{const fs=[...e.target.files].sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true})||a.lastModified-b.lastModified);e.target.value='';
+  for(let i=0;i<fs.length;i++){setStatus(`Processing photo ${i+1} of ${fs.length}${bookMode?' (book mode: splitting & flattening)':''}…`);await addRaw(await fileToURL(fs[i]))}setStatus('')};
  const upd=pg=>setPages(p=>p.map(x=>x.id===pg.id?pg:x));
  const mv=(i,d)=>setPages(p=>{const a=[...p],j=i+d;if(j<0||j>=a.length)return a;[a[i],a[j]]=[a[j],a[i]];return a});
  const exportPDF=async()=>{const{jsPDF}=window.jspdf;const pdf=new jsPDF({unit:'mm',format:'a4'});
@@ -149,19 +181,25 @@ function App(){const[pages,setPages]=useState([]),[cam,setCam]=useState(false),[
    const s=Math.min((pw-2*m)/im.width,(ph-2*m)/im.height),w=im.width*s,h=im.height*s;pdf.addImage(pages[i].final,'JPEG',(pw-w)/2,(ph-h)/2,w,h,undefined,'FAST')}
   pdf.save((name||'scan')+'.pdf')};
  const exportJPG=()=>pages.forEach((p,i)=>{const a=document.createElement('a');a.href=p.final;a.download=`${name}_page${i+1}.jpg`;a.click()});
- const runOCR=async()=>{setOcr('');let all='';try{const w=await Tesseract.createWorker(lang,1,{logger:m=>m.status==='recognizing text'&&setStatus(`Reading text… ${Math.round(m.progress*100)}%`)});
-  for(let i=0;i<pages.length;i++){setStatus(`Reading text from page ${i+1} of ${pages.length}…`);const r=await w.recognize(pages[i].final);all+=`----- Page ${i+1} -----\n${r.data.text}\n`;setOcr(all)}
-  await w.terminate()}catch(e){all+='\nOCR failed: '+e.message;setOcr(all)}setStatus('')};
+ const ocrAll=async()=>{const texts=[];const w=await Tesseract.createWorker(lang,1,{logger:m=>m.status==='recognizing text'&&setStatus(`Reading text… ${Math.round(m.progress*100)}%`)});
+  try{for(let i=0;i<pages.length;i++){setStatus(`Reading text from page ${i+1} of ${pages.length}…`);const r=await w.recognize(pages[i].final);texts.push(r.data.text)}}finally{await w.terminate()}
+  setPages(p=>p.map((pg,i)=>({...pg,text:texts[i]})));setStatus('');return texts};
+ const runOCR=async()=>{setOcr('');try{const t=await ocrAll();setOcr(t.map((x,i)=>`----- Page ${i+1} -----\n${x}`).join('\n'))}catch(e){setOcr('OCR failed: '+e.message);setStatus('')}};
+ const exportWord=async()=>{try{const texts=await ocrAll();setStatus('Building Word file…');const D=window.docx;const kids=[];
+   texts.forEach((t,i)=>{kids.push(new D.Paragraph({text:`Page ${i+1}`,heading:D.HeadingLevel.HEADING_2,pageBreakBefore:i>0}));
+    t.split(/\n\s*\n/).map(x=>x.replace(/\s*\n\s*/g,' ').trim()).filter(Boolean).forEach(para=>kids.push(new D.Paragraph({children:[new D.TextRun({text:para,font:'Nirmala UI',size:24})],spacing:{after:160}})))});
+   const doc=new D.Document({sections:[{children:kids}]});const blob=await D.Packer.toBlob(doc);
+   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=(name||'scan')+'.docx';a.click();setStatus('')}catch(e){setStatus('Word export failed: '+e.message)}};
  const saveTxt=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([ocr],{type:'text/plain'}));a.download=name+'.txt';a.click()};
 
  return html`<header><h1>📄 DocScan</h1>
- <button onClick=${()=>setCam(true)}>📷 Camera</button><button onClick=${()=>fileIn.current.click()}>🖼 Import images</button>
+ <button onClick=${()=>setCam(true)}>📷 Camera</button><button onClick=${()=>fileIn.current.click()}>🖼 Import images</button><label style=${{display:"flex",alignItems:"center",gap:6,background:"#fff",color:"#1f6feb",borderRadius:8,padding:"8px 12px",fontSize:14}}><input type="checkbox" checked=${bookMode} onChange=${e=>setBookMode(e.target.checked)}/>📖 Book mode (2 pages)</label>
  <input ref=${fileIn} type="file" accept="image/*" multiple hidden onChange=${onFiles}/></header>
  <main>${status&&html`<div class="status">${status}</div>`}
  ${pages.length?html`<div class="toolbar"><input value=${name} onInput=${e=>setName(e.target.value)} placeholder="File name"/>
   <button onClick=${exportPDF}>⬇ Save PDF (${pages.length} pages)</button><button class="sec" onClick=${exportJPG}>⬇ Save JPGs</button>
-  <select value=${lang} onChange=${e=>setLang(e.target.value)} style=${{padding:8,borderRadius:8}}><option value="eng">English</option><option value="hin">Hindi</option><option value="ben">Bengali</option><option value="eng+hin+ben">Eng+Hin+Ben</option></select>
-  <button class="sec" onClick=${runOCR}>🔤 Extract text (OCR)</button><button class="danger" onClick=${()=>setPages([])}>Clear all</button></div>
+  <select value=${lang} onChange=${e=>setLang(e.target.value)} style=${{padding:8,borderRadius:8}}><option value="eng">English</option><option value="hin">Hindi</option><option value="ben">Bengali</option><option value="eng+ben">Eng+Bengali</option><option value="eng+hin+ben">Eng+Hin+Ben</option></select>
+  <button class="sec" onClick=${runOCR}>🔤 Extract text (OCR)</button><button onClick=${exportWord}>📝 Save Word (.docx)</button><button class="danger" onClick=${()=>setPages([])}>Clear all</button></div>
   <div class="grid">${pages.map((p,i)=>html`<div class="card" key=${p.id}><img src=${p.final} onClick=${()=>setEdit(p)}/><div>Page ${i+1}</div>
    <div class="row"><button class="sec" onClick=${()=>mv(i,-1)}>◀</button><button class="sec" onClick=${()=>setEdit(p)}>Edit</button><button class="sec" onClick=${()=>setCrop(p)}>Crop</button>
    <button class="sec" onClick=${()=>mv(i,1)}>▶</button><button class="danger" onClick=${()=>setPages(a=>a.filter(x=>x.id!==p.id))}>✕</button></div></div>`)}</div>`
