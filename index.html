@@ -106,8 +106,8 @@ function Camera({onShot,onClose}){const v=useRef(),[err,setErr]=useState('');
   return()=>st&&st.getTracks().forEach(t=>t.stop())},[]);
  const snap=()=>{const c=document.createElement('canvas');c.width=v.current.videoWidth;c.height=v.current.videoHeight;c.getContext('2d').drawImage(v.current,0,0);onShot(c.toDataURL('image/jpeg',.92))};
  return html`<div class="modal"><div class="top"><span>Camera – place the page on a dark surface, then capture (you can capture many pages)</span><button class="sec" onClick=${onClose}>Done</button></div>
- <div class="stage">${err?html`<p style="color:#fff;padding:20px">${err}</p>`:html`<video ref=${v} playsinline muted></video>`}</div>
- <div class="filters"><button onClick=${snap} disabled=${!!err} style="font-size:18px;padding:12px 30px">📸 Capture</button></div></div>`}
+ <div class="stage">${err?html`<p style=${{color:"#fff",padding:20}}>${err}</p>`:html`<video ref=${v} playsinline muted></video>`}</div>
+ <div class="filters"><button onClick=${snap} disabled=${!!err} style=${{fontSize:18,padding:"12px 30px"}}>📸 Capture</button></div></div>`}
 
 function Cropper({page,onSave,onClose}){const[q,setQ]=useState(page.quad),wrap=useRef(),[sz,setSz]=useState(null),[busy,setBusy]=useState(false),drag=useRef(-1);
  const onLoad=e=>setSz({w:e.target.clientWidth,h:e.target.clientHeight,nw:e.target.naturalWidth,nh:e.target.naturalHeight});
@@ -160,8 +160,8 @@ function App(){const[pages,setPages]=useState([]),[cam,setCam]=useState(false),[
  <main>${status&&html`<div class="status">${status}</div>`}
  ${pages.length?html`<div class="toolbar"><input value=${name} onInput=${e=>setName(e.target.value)} placeholder="File name"/>
   <button onClick=${exportPDF}>⬇ Save PDF (${pages.length} pages)</button><button class="sec" onClick=${exportJPG}>⬇ Save JPGs</button>
-  <select value=${lang} onChange=${e=>setLang(e.target.value)} style="padding:8px;border-radius:8px"><option value="eng">English</option><option value="hin">Hindi</option><option value="ben">Bengali</option><option value="eng+hin+ben">Eng+Hin+Ben</option></select>
-  <button class="sec" onClick=${runOCR}>🔤 Extract text (OCR)</button><button class="danger" onClick=${()=>confirm('Remove all pages?')&&setPages([])}>Clear all</button></div>
+  <select value=${lang} onChange=${e=>setLang(e.target.value)} style=${{padding:8,borderRadius:8}}><option value="eng">English</option><option value="hin">Hindi</option><option value="ben">Bengali</option><option value="eng+hin+ben">Eng+Hin+Ben</option></select>
+  <button class="sec" onClick=${runOCR}>🔤 Extract text (OCR)</button><button class="danger" onClick=${()=>setPages([])}>Clear all</button></div>
   <div class="grid">${pages.map((p,i)=>html`<div class="card" key=${p.id}><img src=${p.final} onClick=${()=>setEdit(p)}/><div>Page ${i+1}</div>
    <div class="row"><button class="sec" onClick=${()=>mv(i,-1)}>◀</button><button class="sec" onClick=${()=>setEdit(p)}>Edit</button><button class="sec" onClick=${()=>setCrop(p)}>Crop</button>
    <button class="sec" onClick=${()=>mv(i,1)}>▶</button><button class="danger" onClick=${()=>setPages(a=>a.filter(x=>x.id!==p.id))}>✕</button></div></div>`)}</div>`
@@ -171,7 +171,7 @@ function App(){const[pages,setPages]=useState([]),[cam,setCam]=useState(false),[
  ${crop&&html`<${Cropper} page=${crop} onClose=${()=>setCrop(null)} onSave=${async pg=>{pg.final=await applyFilter(pg.flat,pg.filter,pg.rot);upd(pg);setCrop(null)}}/>`}
  ${edit&&html`<${Editor} page=${edit} onClose=${()=>setEdit(null)} onCrop=${()=>{setCrop(edit);setEdit(null)}} onSave=${pg=>{upd(pg);setEdit(null)}}/>`}
  ${ocr!==null&&html`<div class="modal"><div class="top"><span>Extracted text</span><button class="sec" onClick=${()=>navigator.clipboard.writeText(ocr)}>Copy</button>
-  <button class="sec" onClick=${saveTxt}>Save .txt</button><button onClick=${()=>setOcr(null)}>Close</button></div><div style="padding:14px;flex:1"><textarea value=${ocr} readOnly></textarea></div></div>`}`}
+  <button class="sec" onClick=${saveTxt}>Save .txt</button><button onClick=${()=>setOcr(null)}>Close</button></div><div style=${{padding:14,flex:1}}><textarea value=${ocr} readOnly></textarea></div></div>`}`}
 ReactDOM.createRoot(document.getElementById('root')).render(html`<${App}/>`);
 </script>
 </body>
