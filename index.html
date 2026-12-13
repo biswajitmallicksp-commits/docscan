@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DocScan – vFlat-style Scanner</title>
+<script src="https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/htm@3.1.1/dist/htm.umd.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,Segoe UI,Arial,sans-serif;background:#f3f5f9;color:#1d2433}
+header{background:#1f6feb;color:#fff;padding:12px 18px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header h1{font-size:19px;margin:0;flex:1}
+button,.btn{background:#1f6feb;color:#fff;border:0;border-radius:8px;padding:9px 14px;font-size:14px;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+button.sec{background:#fff;color:#1f6feb;border:1px solid #c9d6ee}button.danger{background:#d93025}
+button:disabled{opacity:.5;cursor:default}header button{background:#fff;color:#1f6feb}
+main{padding:16px;max-width:1200px;margin:auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:14px}
+.card{background:#fff;border-radius:10px;box-shadow:0 1px 4px #0002;padding:8px;text-align:center}
+.card img{width:100%;height:210px;object-fit:contain;background:#eef1f6;border-radius:6px;cursor:pointer}
+.card .row{display:flex;justify-content:center;gap:4px;margin-top:6px}.card .row button{padding:5px 8px;font-size:12px}
+.empty{text-align:center;padding:60px 20px;color:#667}
+.modal{position:fixed;inset:0;background:#000c;display:flex;flex-direction:column;z-index:10}
+.modal .top{display:flex;gap:8px;padding:10px;flex-wrap:wrap;background:#111;align-items:center}
+.modal .top span{color:#ddd;flex:1}
+.stage{flex:1;display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative}
+.stage video{max-width:100%;max-height:100%}
+.cropwrap{position:relative;touch-action:none}
+.cropwrap img{display:block;max-width:92vw;max-height:72vh;user-select:none}
+.cropwrap svg{position:absolute;inset:0}
+.handle{position:absolute;width:26px;height:26px;margin:-13px 0 0 -13px;border-radius:50%;background:#1f6feb;border:3px solid #fff;cursor:grab}
+.filters{display:flex;gap:8px;justify-content:center;padding:10px;background:#111;flex-wrap:wrap}
+.filters button.on{background:#ffb300;color:#000}
+.edit img{max-width:92vw;max-height:72vh;background:#fff}
+textarea{width:100%;height:55vh;font-size:14px;padding:10px;border-radius:8px}
+.toolbar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;align-items:center}
+.toolbar input{padding:8px;border-radius:8px;border:1px solid #c9d6ee;min-width:200px}
+.status{background:#fff3cd;padding:8px 12px;border-radius:8px;margin-bottom:12px}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+const {useState,useRef,useEffect}=React;const html=htm.bind(React.createElement);
+
+/* ---------- image helpers ---------- */
+const loadImg=src=>new Promise((r,j)=>{const i=new Image();i.onload=()=>r(i);i.onerror=j;i.src=src});
+const fileToURL=f=>new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(fr.result);fr.readAsDataURL(f)});
+async function shrink(src,max=2400){const im=await loadImg(src);const s=Math.min(1,max/Math.max(im.width,im.height));
+ const c=document.createElement('canvas');c.width=im.width*s|0;c.height=im.height*s|0;c.getContext('2d').drawImage(im,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.92)}
+
+// solve homography mapping dest rect -> source quad
+function homography(src,dst){const A=[],b=[];for(let i=0;i<4;i++){const[x,y]=dst[i],[u,v]=src[i];
+ A.push([x,y,1,0,0,0,-u*x,-u*y]);b.push(u);A.push([0,0,0,x,y,1,-v*x,-v*y]);b.push(v)}
+ const n=8;for(let i=0;i<n;i++){let m=i;for(let k=i+1;k<n;k++)if(Math.abs(A[k][i])>Math.abs(A[m][i]))m=k;
+ [A[i],A[m]]=[A[m],A[i]];[b[i],b[m]]=[b[m],b[i]];for(let k=i+1;k<n;k++){const f=A[k][i]/A[i][i];for(let j=i;j<n;j++)A[k][j]-=f*A[i][j];b[k]-=f*b[i]}}
+ const h=new Array(n);for(let i=n-1;i>=0;i--){let s=b[i];for(let j=i+1;j<n;j++)s-=A[i][j]*h[j];h[i]=s/A[i][i]}return[...h,1]}
+const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+async function warp(src,q){const im=await loadImg(src);const sc=document.createElement('canvas');sc.width=im.width;sc.height=im.height;
+ const sx=sc.getContext('2d');sx.drawImage(im,0,0);const sd=sx.getImageData(0,0,im.width,im.height).data;
+ let W=Math.round(Math.max(dist(q[0],q[1]),dist(q[3],q[2]))),H=Math.round(Math.max(dist(q[0],q[3]),dist(q[1],q[2])));
+ const s=Math.min(1,2200/Math.max(W,H));W=W*s|0;H=H*s|0;
+ const h=homography(q,[[0,0],[W,0],[W,H],[0,H]]);const out=document.createElement('canvas');out.width=W;out.height=H;
+ const ox=out.getContext('2d');const od=ox.createImageData(W,H);const d=od.data,iw=im.width,ih=im.height;
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){const z=h[6]*x+h[7]*y+1,u=(h[0]*x+h[1]*y+h[2])/z,v=(h[3]*x+h[4]*y+h[5])/z;
+  const x0=Math.floor(u),y0=Math.floor(v);if(x0<0||y0<0||x0>=iw-1||y0>=ih-1)continue;const fx=u-x0,fy=v-y0,o=(y*W+x)*4;
+  for(let c=0;c<3;c++){const p=(y0*iw+x0)*4+c;d[o+c]=(sd[p]*(1-fx)+sd[p+4]*fx)*(1-fy)+(sd[p+iw*4]*(1-fx)+sd[p+iw*4+4]*fx)*fy}d[o+3]=255}
+ ox.putImageData(od,0,0);return out.toDataURL('image/jpeg',.92)}
+
+// automatic page-edge detection (simple: brightness/edge based bounding quad)
+async function autoDetect(src){const im=await loadImg(src);const s=300/Math.max(im.width,im.height);const w=im.width*s|0,h=im.height*s|0;
+ const c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d');x.drawImage(im,0,0,w,h);const d=x.getImageData(0,0,w,h).data;
+ const g=new Float32Array(w*h);let sum=0;for(let i=0;i<w*h;i++){g[i]=(d[i*4]+d[i*4+1]+d[i*4+2])/3;sum+=g[i]}
+ // Otsu threshold
+ const hist=new Array(256).fill(0);g.forEach(v=>hist[v|0]++);let tot=w*h,sB=0,wB=0,mx=0,th=128,sAll=0;for(let i=0;i<256;i++)sAll+=i*hist[i];
+ for(let t=0;t<256;t++){wB+=hist[t];if(!wB)continue;const wF=tot-wB;if(!wF)break;sB+=t*hist[t];const mB=sB/wB,mF=(sAll-sB)/wF,bt=wB*wF*(mB-mF)**2;if(bt>mx){mx=bt;th=t}}
+ let best=[[1e9,0],[0,0],[0,0],[0,0]],sc=[1e9,-1e9,-1e9,1e9],cnt=0;
+ for(let y=0;y<h;y++)for(let X=0;X<w;X++)if(g[y*w+X]>th){cnt++;const a=X+y,b=X-y;
+  if(a<sc[0]){sc[0]=a;best[0]=[X,y]}if(b>sc[1]){sc[1]=b;best[1]=[X,y]}if(a>sc[2]){sc[2]=a;best[2]=[X,y]}if(b<sc[3]){sc[3]=b;best[3]=[X,y]}}
+ const frac=cnt/(w*h);if(frac<.1||frac>.97)return defaultQuad(im.width,im.height);
+ return best.map(p=>[p[0]/s,p[1]/s])}
+const defaultQuad=(w,h)=>[[w*.05,h*.05],[w*.95,h*.05],[w*.95,h*.95],[w*.05,h*.95]];
+
+async function applyFilter(src,f,rot){const im=await loadImg(src);const c=document.createElement('canvas');const r=((rot%360)+360)%360;
+ const sw=r%180?im.height:im.width,sh=r%180?im.width:im.height;c.width=sw;c.height=sh;const x=c.getContext('2d');
+ x.translate(sw/2,sh/2);x.rotate(r*Math.PI/180);x.drawImage(im,-im.width/2,-im.height/2);x.setTransform(1,0,0,1,0,0);
+ if(f==='original')return c.toDataURL('image/jpeg',.92);
+ const id=x.getImageData(0,0,sw,sh),d=id.data,n=sw*sh;
+ if(f==='gray'||f==='bw'){const g=new Float32Array(n);for(let i=0;i<n;i++)g[i]=.299*d[i*4]+.587*d[i*4+1]+.114*d[i*4+2];
+  if(f==='gray'){for(let i=0;i<n;i++)d[i*4]=d[i*4+1]=d[i*4+2]=g[i]}
+  else{// adaptive threshold with integral image (removes shadows)
+   const I=new Float64Array((sw+1)*(sh+1));for(let y=0;y<sh;y++){let rs=0;for(let X=0;X<sw;X++){rs+=g[y*sw+X];I[(y+1)*(sw+1)+X+1]=I[y*(sw+1)+X+1]+rs}}
+   const R=Math.max(8,(Math.min(sw,sh)/30)|0);for(let y=0;y<sh;y++)for(let X=0;X<sw;X++){const x1=Math.max(0,X-R),y1=Math.max(0,y-R),x2=Math.min(sw,X+R),y2=Math.min(sh,y+R);
+    const m=(I[y2*(sw+1)+x2]-I[y1*(sw+1)+x2]-I[y2*(sw+1)+x1]+I[y1*(sw+1)+x1])/((x2-x1)*(y2-y1));const v=g[y*sw+X]<m*.88?0:255;const o=(y*sw+X)*4;d[o]=d[o+1]=d[o+2]=v}}}
+ else if(f==='enhance'){// shadow removal by dividing by blurred background + contrast
+  const bg=document.createElement('canvas');bg.width=sw;bg.height=sh;const bx=bg.getContext('2d');bx.filter=`blur(${Math.max(10,Math.min(sw,sh)/25|0)}px)`;bx.drawImage(c,0,0);
+  const b=bx.getImageData(0,0,sw,sh).data;for(let i=0;i<n*4;i+=4)for(let k=0;k<3;k++){let v=d[i+k]/Math.max(1,b[i+k])*255;v=(v-30)*1.25;d[i+k]=v<0?0:v>255?255:v}}
+ x.putImageData(id,0,0);return c.toDataURL('image/jpeg',.9)}
+
+/* ---------- components ---------- */
+function Camera({onShot,onClose}){const v=useRef(),[err,setErr]=useState('');
+ useEffect(()=>{let st;navigator.mediaDevices?.getUserMedia({video:{facingMode:'environment',width:{ideal:3840},height:{ideal:2160}}})
+  .then(s=>{st=s;v.current.srcObject=s;v.current.play()}).catch(e=>setErr('Camera not available ('+e.name+'). Use "Import images" instead, or open this file via http://localhost.'));
+  return()=>st&&st.getTracks().forEach(t=>t.stop())},[]);
+ const snap=()=>{const c=document.createElement('canvas');c.width=v.current.videoWidth;c.height=v.current.videoHeight;c.getContext('2d').drawImage(v.current,0,0);onShot(c.toDataURL('image/jpeg',.92))};
+ return html`<div class="modal"><div class="top"><span>Camera – place the page on a dark surface, then capture (you can capture many pages)</span><button class="sec" onClick=${onClose}>Done</button></div>
+ <div class="stage">${err?html`<p style="color:#fff;padding:20px">${err}</p>`:html`<video ref=${v} playsinline muted></video>`}</div>
+ <div class="filters"><button onClick=${snap} disabled=${!!err} style="font-size:18px;padding:12px 30px">📸 Capture</button></div></div>`}
+
+function Cropper({page,onSave,onClose}){const[q,setQ]=useState(page.quad),wrap=useRef(),[sz,setSz]=useState(null),[busy,setBusy]=useState(false),drag=useRef(-1);
+ const onLoad=e=>setSz({w:e.target.clientWidth,h:e.target.clientHeight,nw:e.target.naturalWidth,nh:e.target.naturalHeight});
+ const k=sz?sz.w/sz.nw:1;
+ const move=e=>{if(drag.current<0)return;const r=wrap.current.getBoundingClientRect();const x=Math.max(0,Math.min(sz.w,e.clientX-r.left))/k,y=Math.max(0,Math.min(sz.h,e.clientY-r.top))/k;
+  setQ(p=>p.map((pt,i)=>i===drag.current?[x,y]:pt))};
+ const save=async()=>{setBusy(true);const flat=await warp(page.raw,q);onSave({...page,quad:q,flat})};
+ return html`<div class="modal" onPointerMove=${move} onPointerUp=${()=>drag.current=-1}>
+ <div class="top"><span>Drag the 4 blue corners to the page edges</span>
+ <button class="sec" onClick=${async()=>setQ(await autoDetect(page.raw))}>🔍 Auto detect</button>
+ <button class="sec" onClick=${()=>sz&&setQ([[0,0],[sz.nw,0],[sz.nw,sz.nh],[0,sz.nh]])}>Full image</button>
+ <button class="sec" onClick=${onClose}>Cancel</button><button onClick=${save} disabled=${busy}>${busy?'Processing…':'✔ Apply crop'}</button></div>
+ <div class="stage"><div class="cropwrap" ref=${wrap}><img src=${page.raw} onLoad=${onLoad} draggable="false"/>
+ ${sz&&html`<svg width=${sz.w} height=${sz.h}><polygon points=${q.map(p=>p[0]*k+','+p[1]*k).join(' ')} fill="#1f6feb33" stroke="#1f6feb" stroke-width="2"/></svg>
+ ${q.map((p,i)=>html`<div class="handle" key=${i} style=${{left:p[0]*k,top:p[1]*k}} onPointerDown=${e=>{e.preventDefault();drag.current=i}}></div>`)}`}
+ </div></div></div>`}
+
+function Editor({page,onSave,onClose,onCrop}){const[f,setF]=useState(page.filter),[rot,setRot]=useState(page.rot),[img,setImg]=useState(page.final),[busy,setBusy]=useState(false);
+ useEffect(()=>{let ok=true;setBusy(true);applyFilter(page.flat,f,rot).then(u=>{if(ok){setImg(u);setBusy(false)}});return()=>ok=false},[f,rot]);
+ const F=[['original','Original'],['enhance','✨ Magic colour'],['gray','Greyscale'],['bw','B&W document']];
+ return html`<div class="modal"><div class="top"><span>Edit page ${busy?'(working…)':''}</span>
+ <button class="sec" onClick=${()=>setRot(r=>r-90)}>⟲</button><button class="sec" onClick=${()=>setRot(r=>r+90)}>⟳</button>
+ <button class="sec" onClick=${onCrop}>✂ Re-crop</button><button class="sec" onClick=${onClose}>Cancel</button>
+ <button disabled=${busy} onClick=${()=>onSave({...page,filter:f,rot,final:img})}>✔ Save</button></div>
+ <div class="stage edit"><img src=${img}/></div>
+ <div class="filters">${F.map(([k,l])=>html`<button key=${k} class=${f===k?'on':'sec'} onClick=${()=>setF(k)}>${l}</button>`)}</div></div>`}
+
+function App(){const[pages,setPages]=useState([]),[cam,setCam]=useState(false),[crop,setCrop]=useState(null),[edit,setEdit]=useState(null),
+ [name,setName]=useState('Scan_'+new Date().toISOString().slice(0,10)),[status,setStatus]=useState(''),[ocr,setOcr]=useState(null),[lang,setLang]=useState('eng');
+ const fileIn=useRef();
+ const addRaw=async(raw,auto=true)=>{raw=await shrink(raw);const quad=auto?await autoDetect(raw):null;const im=await loadImg(raw);
+  const q=quad||defaultQuad(im.width,im.height);const flat=await warp(raw,q);const final=await applyFilter(flat,'enhance',0);
+  setPages(p=>[...p,{id:Date.now()+Math.random(),raw,quad:q,flat,filter:'enhance',rot:0,final}])};
+ const onFiles=async e=>{const fs=[...e.target.files];e.target.value='';for(let i=0;i<fs.length;i++){setStatus(`Processing image ${i+1} of ${fs.length}…`);await addRaw(await fileToURL(fs[i]))}setStatus('')};
+ const upd=pg=>setPages(p=>p.map(x=>x.id===pg.id?pg:x));
+ const mv=(i,d)=>setPages(p=>{const a=[...p],j=i+d;if(j<0||j>=a.length)return a;[a[i],a[j]]=[a[j],a[i]];return a});
+ const exportPDF=async()=>{const{jsPDF}=window.jspdf;const pdf=new jsPDF({unit:'mm',format:'a4'});
+  for(let i=0;i<pages.length;i++){const im=await loadImg(pages[i].final);if(i)pdf.addPage('a4');const pw=210,ph=297,m=5;
+   const s=Math.min((pw-2*m)/im.width,(ph-2*m)/im.height),w=im.width*s,h=im.height*s;pdf.addImage(pages[i].final,'JPEG',(pw-w)/2,(ph-h)/2,w,h,undefined,'FAST')}
+  pdf.save((name||'scan')+'.pdf')};
+ const exportJPG=()=>pages.forEach((p,i)=>{const a=document.createElement('a');a.href=p.final;a.download=`${name}_page${i+1}.jpg`;a.click()});
+ const runOCR=async()=>{setOcr('');let all='';try{const w=await Tesseract.createWorker(lang,1,{logger:m=>m.status==='recognizing text'&&setStatus(`Reading text… ${Math.round(m.progress*100)}%`)});
+  for(let i=0;i<pages.length;i++){setStatus(`Reading text from page ${i+1} of ${pages.length}…`);const r=await w.recognize(pages[i].final);all+=`----- Page ${i+1} -----\n${r.data.text}\n`;setOcr(all)}
+  await w.terminate()}catch(e){all+='\nOCR failed: '+e.message;setOcr(all)}setStatus('')};
+ const saveTxt=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([ocr],{type:'text/plain'}));a.download=name+'.txt';a.click()};
+
+ return html`<header><h1>📄 DocScan</h1>
+ <button onClick=${()=>setCam(true)}>📷 Camera</button><button onClick=${()=>fileIn.current.click()}>🖼 Import images</button>
+ <input ref=${fileIn} type="file" accept="image/*" multiple capture="environment" hidden onChange=${onFiles}/></header>
+ <main>${status&&html`<div class="status">${status}</div>`}
+ ${pages.length?html`<div class="toolbar"><input value=${name} onInput=${e=>setName(e.target.value)} placeholder="File name"/>
+  <button onClick=${exportPDF}>⬇ Save PDF (${pages.length} pages)</button><button class="sec" onClick=${exportJPG}>⬇ Save JPGs</button>
+  <select value=${lang} onChange=${e=>setLang(e.target.value)} style="padding:8px;border-radius:8px"><option value="eng">English</option><option value="hin">Hindi</option><option value="ben">Bengali</option><option value="eng+hin+ben">Eng+Hin+Ben</option></select>
+  <button class="sec" onClick=${runOCR}>🔤 Extract text (OCR)</button><button class="danger" onClick=${()=>confirm('Remove all pages?')&&setPages([])}>Clear all</button></div>
+  <div class="grid">${pages.map((p,i)=>html`<div class="card" key=${p.id}><img src=${p.final} onClick=${()=>setEdit(p)}/><div>Page ${i+1}</div>
+   <div class="row"><button class="sec" onClick=${()=>mv(i,-1)}>◀</button><button class="sec" onClick=${()=>setEdit(p)}>Edit</button><button class="sec" onClick=${()=>setCrop(p)}>Crop</button>
+   <button class="sec" onClick=${()=>mv(i,1)}>▶</button><button class="danger" onClick=${()=>setPages(a=>a.filter(x=>x.id!==p.id))}>✕</button></div></div>`)}</div>`
+ :html`<div class="empty"><h2>Scan documents like vFlat</h2><p>Use <b>Camera</b> or <b>Import images</b> (phone photos of pages).<br/>Pages are auto-cropped, flattened and cleaned. Then save as PDF or extract text.</p><p>Everything runs on your computer — nothing is uploaded.</p></div>`}
+ </main>
+ ${cam&&html`<${Camera} onClose=${()=>setCam(false)} onShot=${async r=>{setStatus('Processing capture…');await addRaw(r);setStatus('')}}/>`}
+ ${crop&&html`<${Cropper} page=${crop} onClose=${()=>setCrop(null)} onSave=${async pg=>{pg.final=await applyFilter(pg.flat,pg.filter,pg.rot);upd(pg);setCrop(null)}}/>`}
+ ${edit&&html`<${Editor} page=${edit} onClose=${()=>setEdit(null)} onCrop=${()=>{setCrop(edit);setEdit(null)}} onSave=${pg=>{upd(pg);setEdit(null)}}/>`}
+ ${ocr!==null&&html`<div class="modal"><div class="top"><span>Extracted text</span><button class="sec" onClick=${()=>navigator.clipboard.writeText(ocr)}>Copy</button>
+  <button class="sec" onClick=${saveTxt}>Save .txt</button><button onClick=${()=>setOcr(null)}>Close</button></div><div style="padding:14px;flex:1"><textarea value=${ocr} readOnly></textarea></div></div>`}`}
+ReactDOM.createRoot(document.getElementById('root')).render(html`<${App}/>`);
+</script>
+</body>
+</html>
