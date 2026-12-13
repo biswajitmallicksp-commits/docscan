@@ -127,29 +127,34 @@ async function splitSpread(src){const c=await toCanvas(src),W=c.width,H=c.height
  const cut=(x0,x1)=>{const k=document.createElement('canvas');k.width=x1-x0;k.height=H;k.getContext('2d').drawImage(c,x0,0,x1-x0,H,0,0,x1-x0,H);return k.toDataURL('image/jpeg',.92)};
  return[cut(0,best),cut(best,W)]}
 /* ---------- components ---------- */
-function Camera({onShot,onClose}){const v=useRef(),[err,setErr]=useState('');
+function Camera({onShot,onClose,book,count}){const v=useRef(),[err,setErr]=useState('');
  useEffect(()=>{let st;navigator.mediaDevices?.getUserMedia({video:{facingMode:'environment',width:{ideal:3840},height:{ideal:2160}}})
-  .then(s=>{st=s;v.current.srcObject=s;v.current.play()}).catch(e=>setErr('Camera not available ('+e.name+'). Use "Import images" instead, or open this file via http://localhost.'));
+  .then(s=>{st=s;v.current.srcObject=s;v.current.play()}).catch(e=>setErr('ক্যামেরা চালু হয়নি ('+e.name+')। Chrome-কে ক্যামেরার অনুমতি দিন, অথবা "ছবি থেকে" বোতাম ব্যবহার করুন।'));
   return()=>st&&st.getTracks().forEach(t=>t.stop())},[]);
  const snap=()=>{const c=document.createElement('canvas');c.width=v.current.videoWidth;c.height=v.current.videoHeight;c.getContext('2d').drawImage(v.current,0,0);onShot(c.toDataURL('image/jpeg',.92))};
- return html`<div class="modal"><div class="top"><span>Camera – place the page on a dark surface, then capture (you can capture many pages)</span><button class="sec" onClick=${onClose}>Done</button></div>
- <div class="stage">${err?html`<p style=${{color:"#fff",padding:20}}>${err}</p>`:html`<video ref=${v} playsinline muted></video>`}</div>
- <div class="filters"><button onClick=${snap} disabled=${!!err} style=${{fontSize:18,padding:"12px 30px"}}>📸 Capture</button></div></div>`}
+ return html`<div class="modal"><div class="top"><span>${book?'বই খুলে দুটো পাতা ফ্রেমের ভেতরে রাখুন, মাঝের দাগে বাঁধাই':'পাতাটা ফ্রেমের ভেতরে রাখুন'} · এখন পর্যন্ত ${count} পেজ</span><button onClick=${onClose}>✔ শেষ</button></div>
+ <div class="stage">${err?html`<p style=${{color:"#fff",padding:20}}>${err}</p>`:html`<video ref=${v} playsinline muted></video>
+  <div style=${{position:"absolute",inset:"6%",border:"3px dashed #ffb300",borderRadius:8,pointerEvents:"none"}}>${book&&html`<div style=${{position:"absolute",left:"50%",top:0,bottom:0,borderLeft:"3px dashed #ffb300"}}></div>`}</div>`}</div>
+ <div class="filters"><button onClick=${snap} disabled=${!!err} style=${{fontSize:20,padding:"14px 40px",borderRadius:40}}>📸 ছবি তুলুন</button></div></div>`}
 
-function Cropper({page,onSave,onClose}){const[q,setQ]=useState(page.quad),wrap=useRef(),[sz,setSz]=useState(null),[busy,setBusy]=useState(false),drag=useRef(-1);
+const lerp=(a,b,t)=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];
+function Cropper({page,onSave,onClose,book,closeLabel}){const[q,setQ]=useState(page.quad),[sp,setSp]=useState(0.5),wrap=useRef(),[sz,setSz]=useState(null),[busy,setBusy]=useState(false),drag=useRef(-1);
  const onLoad=e=>setSz({w:e.target.clientWidth,h:e.target.clientHeight,nw:e.target.naturalWidth,nh:e.target.naturalHeight});
  const k=sz?sz.w/sz.nw:1;
  const move=e=>{if(drag.current<0)return;const r=wrap.current.getBoundingClientRect();const x=Math.max(0,Math.min(sz.w,e.clientX-r.left))/k,y=Math.max(0,Math.min(sz.h,e.clientY-r.top))/k;
+  if(drag.current===4){const L=lerp(q[0],q[3],.5),R=lerp(q[1],q[2],.5);setSp(Math.max(.2,Math.min(.8,(x-L[0])/(R[0]-L[0]))));return}
   setQ(p=>p.map((pt,i)=>i===drag.current?[x,y]:pt))};
- const save=async()=>{setBusy(true);const flat=await warp(page.raw,q);onSave({...page,quad:q,flat})};
+ const save=async()=>{setBusy(true);const flat=await warp(page.raw,q);onSave({...page,quad:q,flat,split:sp})};
+ const sT=lerp(q[0],q[1],sp),sB=lerp(q[3],q[2],sp),sM=lerp(sT,sB,.5);
  return html`<div class="modal" onPointerMove=${move} onPointerUp=${()=>drag.current=-1}>
- <div class="top"><span>Drag the 4 blue corners to the page edges</span>
- <button class="sec" onClick=${async()=>setQ(await autoDetect(page.raw))}>🔍 Auto detect</button>
- <button class="sec" onClick=${()=>sz&&setQ([[0,0],[sz.nw,0],[sz.nw,sz.nh],[0,sz.nh]])}>Full image</button>
- <button class="sec" onClick=${onClose}>Cancel</button><button onClick=${save} disabled=${busy}>${busy?'Processing…':'✔ Apply crop'}</button></div>
+ <div class="top"><span>${book?'নীল কোণগুলো বইয়ের চার কোণে আনুন। হলুদ দাগটা বাঁধাইয়ের উপর রাখুন।':'নীল কোণগুলো পাতার চার কোণে আনুন'}</span>
+ <button class="sec" onClick=${async()=>setQ(await autoDetect(page.raw))}>🔍 অটো</button>
+ <button class="sec" onClick=${onClose}>${closeLabel||'বাতিল'}</button><button onClick=${save} disabled=${busy} style=${{fontSize:16}}>${busy?'প্রসেস হচ্ছে…':book?'✔ দুটো পেজ বানান':'✔ ঠিক আছে'}</button></div>
  <div class="stage"><div class="cropwrap" ref=${wrap}><img src=${page.raw} onLoad=${onLoad} draggable="false"/>
- ${sz&&html`<svg width=${sz.w} height=${sz.h}><polygon points=${q.map(p=>p[0]*k+','+p[1]*k).join(' ')} fill="#1f6feb33" stroke="#1f6feb" stroke-width="2"/></svg>
- ${q.map((p,i)=>html`<div class="handle" key=${i} style=${{left:p[0]*k,top:p[1]*k}} onPointerDown=${e=>{e.preventDefault();drag.current=i}}></div>`)}`}
+ ${sz&&html`<svg width=${sz.w} height=${sz.h}><polygon points=${q.map(p=>p[0]*k+','+p[1]*k).join(' ')} fill="#1f6feb33" stroke="#1f6feb" stroke-width="2"/>
+  ${book&&html`<line x1=${sT[0]*k} y1=${sT[1]*k} x2=${sB[0]*k} y2=${sB[1]*k} stroke="#ffb300" stroke-width="3" stroke-dasharray="8 6"/>`}</svg>
+ ${q.map((p,i)=>html`<div class="handle" key=${i} style=${{left:p[0]*k,top:p[1]*k}} onPointerDown=${e=>{e.preventDefault();drag.current=i}}></div>`)}
+ ${book&&html`<div class="handle" style=${{left:sM[0]*k,top:sM[1]*k,background:"#ffb300",width:32,height:32,margin:"-16px 0 0 -16px"}} onPointerDown=${e=>{e.preventDefault();drag.current=4}}></div>`}`}
  </div></div></div>`}
 
 function Editor({page,onSave,onClose,onCrop}){const[f,setF]=useState(page.filter),[rot,setRot]=useState(page.rot),[img,setImg]=useState(page.final),[busy,setBusy]=useState(false);
@@ -166,14 +171,17 @@ function App(){const[pages,setPages]=useState([]),[cam,setCam]=useState(false),[
  [name,setName]=useState('Scan_'+new Date().toISOString().slice(0,10)),[status,setStatus]=useState(''),[ocr,setOcr]=useState(null),[lang,setLang]=useState('eng'),[bookMode,setBookMode]=useState(true);
  const fileIn=useRef();
  const mkPage=async(raw,q,flat)=>({id:Date.now()+Math.random(),raw,quad:q,flat,filter:'enhance',rot:0,final:await applyFilter(flat,'enhance',0),text:null});
- const addRaw=async(raw,auto=true)=>{raw=await shrink(raw);const quad=auto?await autoDetect(raw):null;const im=await loadImg(raw);
-  const q=quad||defaultQuad(im.width,im.height);let flat=await warp(raw,q);
-  if(!bookMode){const pg=await mkPage(raw,q,flat);setPages(p=>[...p,pg]);return}
-  flat=await dewarp(flat);const halves=await splitSpread(flat);const out=[];
-  for(const h of halves){const hi=await loadImg(h);out.push(await mkPage(h,[[0,0],[hi.width,0],[hi.width,hi.height],[0,hi.height]],h))}
-  setPages(p=>[...p,...out])};
+ const queue=useRef([]),fromCam=useRef(false),[review,setReview]=useState(null);
+ const startReview=async raw=>{setStatus('ছবি তৈরি হচ্ছে…');raw=await shrink(raw);const quad=await autoDetect(raw);setStatus('');setReview({raw,quad})};
+ const next=async()=>{setReview(null);if(queue.current.length){await startReview(await fileToURL(queue.current.shift()))}else if(fromCam.current)setCam(true)};
+ const finishReview=async r=>{setStatus(bookMode?'দুটো পেজ আলাদা ও সোজা করা হচ্ছে…':'প্রসেস হচ্ছে…');let out=[];
+  if(bookMode){const flat=await dewarp(r.flat);const im=await loadImg(flat),c=document.createElement('canvas');c.width=im.width;c.height=im.height;c.getContext('2d').drawImage(im,0,0);
+   const x=Math.round(im.width*r.split);for(const[x0,x1]of[[0,x],[x,im.width]]){const k=document.createElement('canvas');k.width=x1-x0;k.height=im.height;k.getContext('2d').drawImage(c,x0,0,x1-x0,im.height,0,0,x1-x0,im.height);
+    const h=k.toDataURL('image/jpeg',.92);out.push(await mkPage(h,[[0,0],[k.width,0],[k.width,k.height],[0,k.height]],h))}}
+  else out.push(await mkPage(r.raw,r.quad,r.flat));
+  setPages(p=>[...p,...out]);setStatus('');next()};
  const onFiles=async e=>{const fs=[...e.target.files].sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true})||a.lastModified-b.lastModified);e.target.value='';
-  for(let i=0;i<fs.length;i++){setStatus(`Processing photo ${i+1} of ${fs.length}${bookMode?' (book mode: splitting & flattening)':''}…`);await addRaw(await fileToURL(fs[i]))}setStatus('')};
+  fromCam.current=false;queue.current=fs;next()};
  const upd=pg=>setPages(p=>p.map(x=>x.id===pg.id?pg:x));
  const mv=(i,d)=>setPages(p=>{const a=[...p],j=i+d;if(j<0||j>=a.length)return a;[a[i],a[j]]=[a[j],a[i]];return a});
  const exportPDF=async()=>{const{jsPDF}=window.jspdf;const pdf=new jsPDF({unit:'mm',format:'a4'});
@@ -193,7 +201,7 @@ function App(){const[pages,setPages]=useState([]),[cam,setCam]=useState(false),[
  const saveTxt=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([ocr],{type:'text/plain'}));a.download=name+'.txt';a.click()};
 
  return html`<header><h1>📄 DocScan</h1>
- <button onClick=${()=>setCam(true)}>📷 Camera</button><button onClick=${()=>fileIn.current.click()}>🖼 Import images</button><label style=${{display:"flex",alignItems:"center",gap:6,background:"#fff",color:"#1f6feb",borderRadius:8,padding:"8px 12px",fontSize:14}}><input type="checkbox" checked=${bookMode} onChange=${e=>setBookMode(e.target.checked)}/>📖 Book mode (2 pages)</label>
+ <button onClick=${()=>setCam(true)}>📷 স্ক্যান শুরু</button><button onClick=${()=>fileIn.current.click()}>🖼 ছবি থেকে</button><label style=${{display:"flex",alignItems:"center",gap:6,background:"#fff",color:"#1f6feb",borderRadius:8,padding:"8px 12px",fontSize:14}}><input type="checkbox" checked=${bookMode} onChange=${e=>setBookMode(e.target.checked)}/>📖 বই মোড (২ পাতা)</label>
  <input ref=${fileIn} type="file" accept="image/*" multiple hidden onChange=${onFiles}/></header>
  <main>${status&&html`<div class="status">${status}</div>`}
  ${pages.length?html`<div class="toolbar"><input value=${name} onInput=${e=>setName(e.target.value)} placeholder="File name"/>
@@ -203,9 +211,10 @@ function App(){const[pages,setPages]=useState([]),[cam,setCam]=useState(false),[
   <div class="grid">${pages.map((p,i)=>html`<div class="card" key=${p.id}><img src=${p.final} onClick=${()=>setEdit(p)}/><div>Page ${i+1}</div>
    <div class="row"><button class="sec" onClick=${()=>mv(i,-1)}>◀</button><button class="sec" onClick=${()=>setEdit(p)}>Edit</button><button class="sec" onClick=${()=>setCrop(p)}>Crop</button>
    <button class="sec" onClick=${()=>mv(i,1)}>▶</button><button class="danger" onClick=${()=>setPages(a=>a.filter(x=>x.id!==p.id))}>✕</button></div></div>`)}</div>`
- :html`<div class="empty"><h2>Scan documents like vFlat</h2><p>Use <b>Camera</b> or <b>Import images</b> (phone photos of pages).<br/>Pages are auto-cropped, flattened and cleaned. Then save as PDF or extract text.</p><p>Everything runs on your computer — nothing is uploaded.</p></div>`}
+ :html`<div class="empty"><h2>বই স্ক্যান — ৩টে ধাপ</h2><p style=${{textAlign:"left",maxWidth:420,margin:"auto",lineHeight:1.8}}>১. <b>📷 স্ক্যান শুরু</b> চাপুন। বইটা খুলে দুটো পাতা হলুদ ফ্রেমে রাখুন, বাঁধাই মাঝের দাগে। <b>ছবি তুলুন</b> চাপুন।<br/>২. নীল কোণগুলো বইয়ের চার কোণে টেনে আনুন, হলুদ দাগ বাঁধাইয়ের উপর। <b>দুটো পেজ বানান</b> চাপুন।<br/>৩. ক্যামেরা আবার খুলবে, পাতা উল্টে পরের ছবি তুলুন। শেষ হলে <b>শেষ</b> চাপুন, তারপর PDF বা Word সেভ করুন।</p><p>একপাতার কাগজ হলে উপরে "বই মোড" টিক তুলে দিন।</p></div>`}
  </main>
- ${cam&&html`<${Camera} onClose=${()=>setCam(false)} onShot=${async r=>{setStatus('Processing capture…');await addRaw(r);setStatus('')}}/>`}
+ ${cam&&html`<${Camera} book=${bookMode} count=${pages.length} onClose=${()=>{fromCam.current=false;setCam(false)}} onShot=${async r=>{fromCam.current=true;setCam(false);await startReview(r)}}/>`}
+ ${review&&html`<${Cropper} page=${review} book=${bookMode} closeLabel=${fromCam.current?'↺ আবার তুলুন':'বাদ দিন'} onClose=${next} onSave=${finishReview}/>`}
  ${crop&&html`<${Cropper} page=${crop} onClose=${()=>setCrop(null)} onSave=${async pg=>{pg.final=await applyFilter(pg.flat,pg.filter,pg.rot);upd(pg);setCrop(null)}}/>`}
  ${edit&&html`<${Editor} page=${edit} onClose=${()=>setEdit(null)} onCrop=${()=>{setCrop(edit);setEdit(null)}} onSave=${pg=>{upd(pg);setEdit(null)}}/>`}
  ${ocr!==null&&html`<div class="modal"><div class="top"><span>Extracted text</span><button class="sec" onClick=${()=>navigator.clipboard.writeText(ocr)}>Copy</button>
