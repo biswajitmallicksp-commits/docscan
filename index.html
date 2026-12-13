@@ -127,34 +127,41 @@ async function splitSpread(src){const c=await toCanvas(src),W=c.width,H=c.height
  const cut=(x0,x1)=>{const k=document.createElement('canvas');k.width=x1-x0;k.height=H;k.getContext('2d').drawImage(c,x0,0,x1-x0,H,0,0,x1-x0,H);return k.toDataURL('image/jpeg',.92)};
  return[cut(0,best),cut(best,W)]}
 /* ---------- components ---------- */
-function Camera({onShot,onClose,book,count}){const v=useRef(),[err,setErr]=useState('');
+function Camera({onShot,onClose,book,count}){const v=useRef(),box=useRef(),drag=useRef(-1),[err,setErr]=useState('');
+ const[fr,setFr]=useState(()=>{try{return JSON.parse(localStorage.getItem('ds_frame'))||null}catch(e){return null}}||{x:.06,y:.08,w:.88,h:.84});
+ useEffect(()=>{try{localStorage.setItem('ds_frame',JSON.stringify(fr))}catch(e){}},[fr]);
  useEffect(()=>{let st;navigator.mediaDevices?.getUserMedia({video:{facingMode:'environment',width:{ideal:3840},height:{ideal:2160}}})
   .then(s=>{st=s;v.current.srcObject=s;v.current.play()}).catch(e=>setErr('ক্যামেরা চালু হয়নি ('+e.name+')। Chrome-কে ক্যামেরার অনুমতি দিন, অথবা "ছবি থেকে" বোতাম ব্যবহার করুন।'));
   return()=>st&&st.getTracks().forEach(t=>t.stop())},[]);
- const snap=()=>{const c=document.createElement('canvas');c.width=v.current.videoWidth;c.height=v.current.videoHeight;c.getContext('2d').drawImage(v.current,0,0);onShot(c.toDataURL('image/jpeg',.92))};
- return html`<div class="modal"><div class="top"><span>${book?'বই খুলে দুটো পাতা ফ্রেমের ভেতরে রাখুন, মাঝের দাগে বাঁধাই':'পাতাটা ফ্রেমের ভেতরে রাখুন'} · এখন পর্যন্ত ${count} পেজ</span><button onClick=${onClose}>✔ শেষ</button></div>
- <div class="stage">${err?html`<p style=${{color:"#fff",padding:20}}>${err}</p>`:html`<video ref=${v} playsinline muted></video>
-  <div style=${{position:"absolute",inset:"6%",border:"3px dashed #ffb300",borderRadius:8,pointerEvents:"none"}}>${book&&html`<div style=${{position:"absolute",left:"50%",top:0,bottom:0,borderLeft:"3px dashed #ffb300"}}></div>`}</div>`}</div>
+ const move=e=>{if(drag.current<0)return;const r=box.current.getBoundingClientRect();const px=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)),py=Math.max(0,Math.min(1,(e.clientY-r.top)/r.height));
+  setFr(f=>{let x1=f.x,y1=f.y,x2=f.x+f.w,y2=f.y+f.h;const i=drag.current;if(i===0||i===3)x1=Math.min(px,x2-.15);else x2=Math.max(px,x1+.15);if(i<2)y1=Math.min(py,y2-.15);else y2=Math.max(py,y1+.15);return{x:x1,y:y1,w:x2-x1,h:y2-y1}})};
+ const snap=()=>{const c=document.createElement('canvas');c.width=v.current.videoWidth;c.height=v.current.videoHeight;c.getContext('2d').drawImage(v.current,0,0);onShot(c.toDataURL('image/jpeg',.92),fr)};
+ const corners=[[fr.x,fr.y],[fr.x+fr.w,fr.y],[fr.x+fr.w,fr.y+fr.h],[fr.x,fr.y+fr.h]];
+ return html`<div class="modal" onPointerMove=${move} onPointerUp=${()=>drag.current=-1}><div class="top"><span>${book?'বইয়ের দুটো পাতা হলুদ ফ্রেমে রাখুন। ফ্রেমের কোণ টেনে ছোট-বড় করুন।':'পাতাটা হলুদ ফ্রেমে রাখুন'} · ${count} পেজ</span><button onClick=${onClose}>✔ শেষ</button></div>
+ <div class="stage">${err?html`<p style=${{color:"#fff",padding:20}}>${err}</p>`:html`<div ref=${box} style=${{position:"relative",display:"inline-block",touchAction:"none"}}><video ref=${v} playsinline muted style=${{display:"block",maxWidth:"100vw",maxHeight:"70vh"}}></video>
+  <div style=${{position:"absolute",left:fr.x*100+"%",top:fr.y*100+"%",width:fr.w*100+"%",height:fr.h*100+"%",border:"3px dashed #ffb300",pointerEvents:"none"}}>${book&&html`<div style=${{position:"absolute",left:"50%",top:0,bottom:0,borderLeft:"3px dashed #ffb300"}}></div>`}</div>
+  ${corners.map((c,i)=>html`<div key=${i} class="handle" style=${{left:c[0]*100+"%",top:c[1]*100+"%",background:"#ffb300",width:34,height:34,margin:"-17px 0 0 -17px"}} onPointerDown=${e=>{e.preventDefault();drag.current=i}}></div>`)}</div>`}</div>
  <div class="filters"><button onClick=${snap} disabled=${!!err} style=${{fontSize:20,padding:"14px 40px",borderRadius:40}}>📸 ছবি তুলুন</button></div></div>`}
 
 const lerp=(a,b,t)=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];
-function Cropper({page,onSave,onClose,book,closeLabel}){const[q,setQ]=useState(page.quad),[sp,setSp]=useState(0.5),wrap=useRef(),[sz,setSz]=useState(null),[busy,setBusy]=useState(false),drag=useRef(-1);
+function Cropper({page,onSave,onClose,book,closeLabel}){const[q,setQ]=useState(page.quad),[spn,setSpn]=useState(()=>[lerp(page.quad[0],page.quad[1],.5),lerp(page.quad[3],page.quad[2],.5)]),wrap=useRef(),[sz,setSz]=useState(null),[busy,setBusy]=useState(false),drag=useRef(-1);
  const onLoad=e=>setSz({w:e.target.clientWidth,h:e.target.clientHeight,nw:e.target.naturalWidth,nh:e.target.naturalHeight});
  const k=sz?sz.w/sz.nw:1;
- const move=e=>{if(drag.current<0)return;const r=wrap.current.getBoundingClientRect();const x=Math.max(0,Math.min(sz.w,e.clientX-r.left))/k,y=Math.max(0,Math.min(sz.h,e.clientY-r.top))/k;
-  if(drag.current===4){const L=lerp(q[0],q[3],.5),R=lerp(q[1],q[2],.5);setSp(Math.max(.2,Math.min(.8,(x-L[0])/(R[0]-L[0]))));return}
-  setQ(p=>p.map((pt,i)=>i===drag.current?[x,y]:pt))};
- const save=async()=>{setBusy(true);const flat=await warp(page.raw,q);onSave({...page,quad:q,flat,split:sp})};
- const sT=lerp(q[0],q[1],sp),sB=lerp(q[3],q[2],sp),sM=lerp(sT,sB,.5);
+ const move=e=>{if(drag.current<0)return;const r=wrap.current.getBoundingClientRect();const x=Math.max(0,Math.min(sz.w,e.clientX-r.left))/k,y=Math.max(0,Math.min(sz.h,e.clientY-r.top))/k;const i=drag.current;
+  if(i>=4){setSpn(p=>p.map((pt,j)=>j===i-4?[x,y]:pt));return}setQ(p=>p.map((pt,j)=>j===i?[x,y]:pt))};
+ const auto=async()=>{const a=await autoDetect(page.raw);setQ(a);setSpn([lerp(a[0],a[1],.5),lerp(a[3],a[2],.5)])};
+ const save=async()=>{setBusy(true);if(book){const L=await warp(page.raw,[q[0],spn[0],spn[1],q[3]]),R=await warp(page.raw,[spn[0],q[1],q[2],spn[1]]);onSave({...page,quad:q,flats:[L,R]})}
+  else onSave({...page,quad:q,flat:await warp(page.raw,q)})};
+ const H=(p,i,col)=>html`<div class="handle" key=${i} style=${{left:p[0]*k,top:p[1]*k,background:col,width:34,height:34,margin:"-17px 0 0 -17px"}} onPointerDown=${e=>{e.preventDefault();drag.current=i}}></div>`;
  return html`<div class="modal" onPointerMove=${move} onPointerUp=${()=>drag.current=-1}>
- <div class="top"><span>${book?'নীল কোণগুলো বইয়ের চার কোণে আনুন। হলুদ দাগটা বাঁধাইয়ের উপর রাখুন।':'নীল কোণগুলো পাতার চার কোণে আনুন'}</span>
- <button class="sec" onClick=${async()=>setQ(await autoDetect(page.raw))}>🔍 অটো</button>
+ <div class="top"><span>${book?'নীল ৪টে বিন্দু বইয়ের চার কোণে, হলুদ ২টো বিন্দু বাঁধাইয়ের উপরে ও নিচে টেনে বসান।':'নীল কোণগুলো পাতার চার কোণে আনুন'}</span>
+ <button class="sec" onClick=${auto}>🔍 অটো</button>
  <button class="sec" onClick=${onClose}>${closeLabel||'বাতিল'}</button><button onClick=${save} disabled=${busy} style=${{fontSize:16}}>${busy?'প্রসেস হচ্ছে…':book?'✔ দুটো পেজ বানান':'✔ ঠিক আছে'}</button></div>
  <div class="stage"><div class="cropwrap" ref=${wrap}><img src=${page.raw} onLoad=${onLoad} draggable="false"/>
- ${sz&&html`<svg width=${sz.w} height=${sz.h}><polygon points=${q.map(p=>p[0]*k+','+p[1]*k).join(' ')} fill="#1f6feb33" stroke="#1f6feb" stroke-width="2"/>
-  ${book&&html`<line x1=${sT[0]*k} y1=${sT[1]*k} x2=${sB[0]*k} y2=${sB[1]*k} stroke="#ffb300" stroke-width="3" stroke-dasharray="8 6"/>`}</svg>
- ${q.map((p,i)=>html`<div class="handle" key=${i} style=${{left:p[0]*k,top:p[1]*k}} onPointerDown=${e=>{e.preventDefault();drag.current=i}}></div>`)}
- ${book&&html`<div class="handle" style=${{left:sM[0]*k,top:sM[1]*k,background:"#ffb300",width:32,height:32,margin:"-16px 0 0 -16px"}} onPointerDown=${e=>{e.preventDefault();drag.current=4}}></div>`}`}
+ ${sz&&html`<svg width=${sz.w} height=${sz.h}>${book?html`<polygon points=${[q[0],spn[0],spn[1],q[3]].map(p=>p[0]*k+','+p[1]*k).join(' ')} fill="#1f6feb33" stroke="#1f6feb" stroke-width="2"/><polygon points=${[spn[0],q[1],q[2],spn[1]].map(p=>p[0]*k+','+p[1]*k).join(' ')} fill="#00a86b33" stroke="#1f6feb" stroke-width="2"/>
+   <line x1=${spn[0][0]*k} y1=${spn[0][1]*k} x2=${spn[1][0]*k} y2=${spn[1][1]*k} stroke="#ffb300" stroke-width="3" stroke-dasharray="8 6"/>`
+  :html`<polygon points=${q.map(p=>p[0]*k+','+p[1]*k).join(' ')} fill="#1f6feb33" stroke="#1f6feb" stroke-width="2"/>`}</svg>
+ ${q.map((p,i)=>H(p,i,"#1f6feb"))}${book&&spn.map((p,i)=>H(p,i+4,"#ffb300"))}`}
  </div></div></div>`}
 
 function Editor({page,onSave,onClose,onCrop}){const[f,setF]=useState(page.filter),[rot,setRot]=useState(page.rot),[img,setImg]=useState(page.final),[busy,setBusy]=useState(false);
@@ -172,12 +179,10 @@ function App(){const[pages,setPages]=useState([]),[cam,setCam]=useState(false),[
  const fileIn=useRef();
  const mkPage=async(raw,q,flat)=>({id:Date.now()+Math.random(),raw,quad:q,flat,filter:'enhance',rot:0,final:await applyFilter(flat,'enhance',0),text:null});
  const queue=useRef([]),fromCam=useRef(false),[review,setReview]=useState(null);
- const startReview=async raw=>{setStatus('ছবি তৈরি হচ্ছে…');raw=await shrink(raw);const quad=await autoDetect(raw);setStatus('');setReview({raw,quad})};
+ const startReview=async(raw,fr)=>{setStatus('ছবি তৈরি হচ্ছে…');raw=await shrink(raw);let quad;if(fr){const im=await loadImg(raw),W=im.width,H=im.height;quad=[[fr.x*W,fr.y*H],[(fr.x+fr.w)*W,fr.y*H],[(fr.x+fr.w)*W,(fr.y+fr.h)*H],[fr.x*W,(fr.y+fr.h)*H]]}else quad=await autoDetect(raw);setStatus('');setReview({raw,quad})};
  const next=async()=>{setReview(null);if(queue.current.length){await startReview(await fileToURL(queue.current.shift()))}else if(fromCam.current)setCam(true)};
  const finishReview=async r=>{setStatus(bookMode?'দুটো পেজ আলাদা ও সোজা করা হচ্ছে…':'প্রসেস হচ্ছে…');let out=[];
-  if(bookMode){const flat=await dewarp(r.flat);const im=await loadImg(flat),c=document.createElement('canvas');c.width=im.width;c.height=im.height;c.getContext('2d').drawImage(im,0,0);
-   const x=Math.round(im.width*r.split);for(const[x0,x1]of[[0,x],[x,im.width]]){const k=document.createElement('canvas');k.width=x1-x0;k.height=im.height;k.getContext('2d').drawImage(c,x0,0,x1-x0,im.height,0,0,x1-x0,im.height);
-    const h=k.toDataURL('image/jpeg',.92);out.push(await mkPage(h,[[0,0],[k.width,0],[k.width,k.height],[0,k.height]],h))}}
+  if(bookMode){for(const f of r.flats){const h=await dewarp(f);const im=await loadImg(h);out.push(await mkPage(h,[[0,0],[im.width,0],[im.width,im.height],[0,im.height]],h))}}
   else out.push(await mkPage(r.raw,r.quad,r.flat));
   setPages(p=>[...p,...out]);setStatus('');next()};
  const onFiles=async e=>{const fs=[...e.target.files].sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true})||a.lastModified-b.lastModified);e.target.value='';
@@ -211,9 +216,9 @@ function App(){const[pages,setPages]=useState([]),[cam,setCam]=useState(false),[
   <div class="grid">${pages.map((p,i)=>html`<div class="card" key=${p.id}><img src=${p.final} onClick=${()=>setEdit(p)}/><div>Page ${i+1}</div>
    <div class="row"><button class="sec" onClick=${()=>mv(i,-1)}>◀</button><button class="sec" onClick=${()=>setEdit(p)}>Edit</button><button class="sec" onClick=${()=>setCrop(p)}>Crop</button>
    <button class="sec" onClick=${()=>mv(i,1)}>▶</button><button class="danger" onClick=${()=>setPages(a=>a.filter(x=>x.id!==p.id))}>✕</button></div></div>`)}</div>`
- :html`<div class="empty"><h2>বই স্ক্যান — ৩টে ধাপ</h2><p style=${{textAlign:"left",maxWidth:420,margin:"auto",lineHeight:1.8}}>১. <b>📷 স্ক্যান শুরু</b> চাপুন। বইটা খুলে দুটো পাতা হলুদ ফ্রেমে রাখুন, বাঁধাই মাঝের দাগে। <b>ছবি তুলুন</b> চাপুন।<br/>২. নীল কোণগুলো বইয়ের চার কোণে টেনে আনুন, হলুদ দাগ বাঁধাইয়ের উপর। <b>দুটো পেজ বানান</b> চাপুন।<br/>৩. ক্যামেরা আবার খুলবে, পাতা উল্টে পরের ছবি তুলুন। শেষ হলে <b>শেষ</b> চাপুন, তারপর PDF বা Word সেভ করুন।</p><p>একপাতার কাগজ হলে উপরে "বই মোড" টিক তুলে দিন।</p></div>`}
+ :html`<div class="empty"><h2>বই স্ক্যান — ৩টে ধাপ</h2><p style=${{textAlign:"left",maxWidth:420,margin:"auto",lineHeight:1.8}}>১. <b>📷 স্ক্যান শুরু</b> চাপুন। বইটা খুলে দুটো পাতা হলুদ ফ্রেমে রাখুন (ফ্রেমের কোণ টেনে ছোট-বড় করা যায়)। <b>ছবি তুলুন</b> চাপুন।<br/>২. নীল ৪টে বিন্দু বইয়ের চার কোণে, হলুদ ২টো বিন্দু বাঁধাইয়ের উপরে ও নিচে টেনে বসান। <b>দুটো পেজ বানান</b> চাপুন।<br/>৩. ক্যামেরা আবার খুলবে, পাতা উল্টে পরের ছবি তুলুন। শেষ হলে <b>শেষ</b> চাপুন, তারপর PDF বা Word সেভ করুন।</p><p>একপাতার কাগজ হলে উপরে "বই মোড" টিক তুলে দিন।</p></div>`}
  </main>
- ${cam&&html`<${Camera} book=${bookMode} count=${pages.length} onClose=${()=>{fromCam.current=false;setCam(false)}} onShot=${async r=>{fromCam.current=true;setCam(false);await startReview(r)}}/>`}
+ ${cam&&html`<${Camera} book=${bookMode} count=${pages.length} onClose=${()=>{fromCam.current=false;setCam(false)}} onShot=${async(r,fr)=>{fromCam.current=true;setCam(false);await startReview(r,fr)}}/>`}
  ${review&&html`<${Cropper} page=${review} book=${bookMode} closeLabel=${fromCam.current?'↺ আবার তুলুন':'বাদ দিন'} onClose=${next} onSave=${finishReview}/>`}
  ${crop&&html`<${Cropper} page=${crop} onClose=${()=>setCrop(null)} onSave=${async pg=>{pg.final=await applyFilter(pg.flat,pg.filter,pg.rot);upd(pg);setCrop(null)}}/>`}
  ${edit&&html`<${Editor} page=${edit} onClose=${()=>setEdit(null)} onCrop=${()=>{setCrop(edit);setEdit(null)}} onSave=${pg=>{upd(pg);setEdit(null)}}/>`}
