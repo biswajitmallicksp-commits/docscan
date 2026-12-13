@@ -156,7 +156,7 @@ function App(){const[pages,setPages]=useState([]),[cam,setCam]=useState(false),[
 
  return html`<header><h1>📄 DocScan</h1>
  <button onClick=${()=>setCam(true)}>📷 Camera</button><button onClick=${()=>fileIn.current.click()}>🖼 Import images</button>
- <input ref=${fileIn} type="file" accept="image/*" multiple capture="environment" hidden onChange=${onFiles}/></header>
+ <input ref=${fileIn} type="file" accept="image/*" multiple hidden onChange=${onFiles}/></header>
  <main>${status&&html`<div class="status">${status}</div>`}
  ${pages.length?html`<div class="toolbar"><input value=${name} onInput=${e=>setName(e.target.value)} placeholder="File name"/>
   <button onClick=${exportPDF}>⬇ Save PDF (${pages.length} pages)</button><button class="sec" onClick=${exportJPG}>⬇ Save JPGs</button>
